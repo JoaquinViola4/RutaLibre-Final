@@ -1,0 +1,229 @@
+/* ===============================
+   BASE DE DATOS
+   =============================== */
+CREATE DATABASE IF NOT EXISTS RutaLibre;
+USE RutaLibre;
+
+/* ===============================
+   TABLAS MAESTRAS
+   =============================== */
+
+CREATE TABLE clientes (
+    id_cliente INT AUTO_INCREMENT PRIMARY KEY,
+    nombre VARCHAR(100),
+    apellido VARCHAR(100),
+    email VARCHAR(100),
+    telefono VARCHAR(30)
+);
+
+CREATE TABLE destinos (
+    id_destino INT AUTO_INCREMENT PRIMARY KEY,
+    nombre VARCHAR(100),
+    pais VARCHAR(100)
+);
+
+CREATE TABLE hoteles (
+    id_hotel INT AUTO_INCREMENT PRIMARY KEY,
+    nombre VARCHAR(120),
+    id_destino INT,
+    categoria VARCHAR(50),
+    FOREIGN KEY (id_destino) REFERENCES destinos(id_destino)
+);
+
+CREATE TABLE paquetes (
+    id_paquete INT AUTO_INCREMENT PRIMARY KEY,
+    nombre VARCHAR(120),
+    id_destino INT,
+    precio_base DECIMAL(10,2),
+    FOREIGN KEY (id_destino) REFERENCES destinos(id_destino)
+);
+
+CREATE TABLE servicios (
+    id_servicio INT AUTO_INCREMENT PRIMARY KEY,
+    nombre VARCHAR(120),
+    precio DECIMAL(10,2)
+);
+
+/* ===============================
+   TABLAS TRANSACCIONALES
+   =============================== */
+
+CREATE TABLE reservas (
+    id_reserva INT AUTO_INCREMENT PRIMARY KEY,
+    id_cliente INT,
+    id_paquete INT,
+    fecha_reserva DATE,
+    estado VARCHAR(50),
+    total DECIMAL(10,2),
+    FOREIGN KEY (id_cliente) REFERENCES clientes(id_cliente),
+    FOREIGN KEY (id_paquete) REFERENCES paquetes(id_paquete)
+);
+
+CREATE TABLE pagos (
+    id_pago INT AUTO_INCREMENT PRIMARY KEY,
+    id_reserva INT,
+    fecha_pago DATE,
+    monto DECIMAL(10,2),
+    metodo VARCHAR(50),
+    FOREIGN KEY (id_reserva) REFERENCES reservas(id_reserva)
+);
+
+/* ===============================
+   TABLAS INTERMEDIAS
+   =============================== */
+
+CREATE TABLE paquete_servicio (
+    id_paquete INT,
+    id_servicio INT,
+    PRIMARY KEY (id_paquete, id_servicio),
+    FOREIGN KEY (id_paquete) REFERENCES paquetes(id_paquete),
+    FOREIGN KEY (id_servicio) REFERENCES servicios(id_servicio)
+);
+
+/* ===============================
+   TABLA DE HECHOS (ANALÍTICA)
+   =============================== */
+
+CREATE TABLE fact_ventas (
+    id_venta INT AUTO_INCREMENT PRIMARY KEY,
+    id_reserva INT,
+    fecha DATE,
+    monto DECIMAL(10,2),
+    FOREIGN KEY (id_reserva) REFERENCES reservas(id_reserva)
+);
+
+/* ===============================
+   INSERTS
+   =============================== */
+
+INSERT INTO clientes VALUES
+(1,'Juan','Pérez','juan@mail.com','099111111'),
+(2,'Ana','Gómez','ana@mail.com','099222222');
+
+INSERT INTO destinos VALUES
+(1,'Río de Janeiro','Brasil'),
+(2,'Bariloche','Argentina');
+
+INSERT INTO hoteles VALUES
+(1,'Hotel Copacabana',1,'4 estrellas'),
+(2,'Hotel Andes',2,'3 estrellas');
+
+INSERT INTO paquetes VALUES
+(1,'Brasil Relax',1,1200),
+(2,'Invierno Patagónico',2,1500);
+
+INSERT INTO servicios VALUES
+(1,'Excursión','150'),
+(2,'Seguro de viaje','80');
+
+INSERT INTO paquete_servicio VALUES
+(1,1),
+(1,2),
+(2,2);
+
+INSERT INTO reservas VALUES
+(1,1,1,'2024-06-01','Confirmada',1430),
+(2,2,2,'2024-06-05','Confirmada',1580);
+
+INSERT INTO pagos VALUES
+(1,1,'2024-06-02',1430,'Tarjeta'),
+(2,2,'2024-06-06',1580,'Transferencia');
+
+INSERT INTO fact_ventas (id_reserva, fecha, monto)
+SELECT id_reserva, fecha_reserva, total FROM reservas;
+
+/* ===============================
+   VISTAS (5)
+   =============================== */
+
+CREATE VIEW vw_reservas_clientes AS
+SELECT r.id_reserva, c.nombre, c.apellido, r.total
+FROM reservas r
+JOIN clientes c ON r.id_cliente = c.id_cliente;
+
+CREATE VIEW vw_ingresos_por_destino AS
+SELECT d.nombre AS destino, SUM(r.total) total_ingresos
+FROM reservas r
+JOIN paquetes p ON r.id_paquete = p.id_paquete
+JOIN destinos d ON p.id_destino = d.id_destino
+GROUP BY d.nombre;
+
+CREATE VIEW vw_pagos AS
+SELECT r.id_reserva, p.monto, p.metodo
+FROM pagos p
+JOIN reservas r ON p.id_reserva = r.id_reserva;
+
+CREATE VIEW vw_paquetes_servicios AS
+SELECT pa.nombre paquete, s.nombre servicio
+FROM paquete_servicio ps
+JOIN paquetes pa ON ps.id_paquete = pa.id_paquete
+JOIN servicios s ON ps.id_servicio = s.id_servicio;
+
+CREATE VIEW vw_ventas AS
+SELECT fecha, SUM(monto) total
+FROM fact_ventas
+GROUP BY fecha;
+
+/* ===============================
+   STORED PROCEDURES (2)
+   =============================== */
+
+DELIMITER //
+
+CREATE PROCEDURE sp_reservas_por_cliente(IN p_cliente INT)
+BEGIN
+    SELECT * FROM reservas WHERE id_cliente = p_cliente;
+END //
+
+CREATE PROCEDURE sp_total_ventas()
+BEGIN
+    SELECT SUM(monto) AS total_general FROM fact_ventas;
+END //
+
+DELIMITER ;
+
+/* ===============================
+   FUNCIONES (2)
+   =============================== */
+
+DELIMITER //
+
+CREATE FUNCTION fn_descuento(monto DECIMAL(10,2))
+RETURNS DECIMAL(10,2)
+DETERMINISTIC
+BEGIN
+    RETURN monto * 0.9;
+END //
+
+CREATE FUNCTION fn_impuesto(monto DECIMAL(10,2))
+RETURNS DECIMAL(10,2)
+DETERMINISTIC
+BEGIN
+    RETURN monto * 0.22;
+END //
+
+DELIMITER ;
+
+/* ===============================
+   TRIGGERS (2)
+   =============================== */
+
+DELIMITER //
+
+CREATE TRIGGER trg_fact_venta
+AFTER INSERT ON reservas
+FOR EACH ROW
+BEGIN
+    INSERT INTO fact_ventas (id_reserva, fecha, monto)
+    VALUES (NEW.id_reserva, NEW.fecha_reserva, NEW.total);
+END //
+
+CREATE TRIGGER trg_pago_log
+AFTER INSERT ON pagos
+FOR EACH ROW
+BEGIN
+    UPDATE reservas SET estado='Pagada'
+    WHERE id_reserva = NEW.id_reserva;
+END //
+
+DELIMITER ;
